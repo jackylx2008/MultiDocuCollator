@@ -94,6 +94,57 @@ def _paragraph_after_label(paragraphs: list[ET.Element], label: str) -> ET.Eleme
     raise ValueError(f"模板缺少“{label}”字段")
 
 
+def _format_document_number(document: ET.Element) -> None:
+    """编号按单元格居中，不继承短编号模板的首行缩进。"""
+    paragraph = _paragraph_after_label(list(document.iter(f"{W}p")), "资料编号")
+    properties = paragraph.find(f"{W}pPr")
+    if properties is None:
+        properties = ET.Element(f"{W}pPr")
+        paragraph.insert(0, properties)
+    indentation = properties.find(f"{W}ind")
+    if indentation is not None:
+        properties.remove(indentation)
+    indentation = ET.SubElement(properties, f"{W}ind")
+    for name in ("left", "right", "firstLine"):
+        indentation.set(f"{W}{name}", "0")
+    alignment = properties.find(f"{W}jc")
+    if alignment is None:
+        alignment = ET.SubElement(properties, f"{W}jc")
+    alignment.set(f"{W}val", "center")
+    spacing = properties.find(f"{W}spacing")
+    if spacing is None:
+        spacing = ET.SubElement(properties, f"{W}spacing")
+    for name, value in (("before", "0"), ("after", "0"), ("line", "240"), ("lineRule", "auto")):
+        spacing.set(f"{W}{name}", value)
+
+
+def _compact_table_trailing_paragraph(document: ET.Element) -> None:
+    """为 Word 必需的表后空段落保留 1 磅，避免它单独占用尾页。"""
+    body = document.find(f"{W}body")
+    if body is None:
+        return
+    children = [child for child in body if child.tag != f"{W}sectPr"]
+    if len(children) < 2 or children[-2].tag != f"{W}tbl":
+        return
+    paragraph = children[-1]
+    # 只处理真正空的段落，不能删除或隐藏文字、图片、分页符等内容。
+    if paragraph.tag != f"{W}p" or any(child.tag != f"{W}pPr" for child in paragraph):
+        return
+    properties = paragraph.find(f"{W}pPr")
+    if properties is None:
+        properties = ET.SubElement(paragraph, f"{W}pPr")
+    for name in ("spacing", "rPr", "keepNext", "keepLines", "pageBreakBefore", "snapToGrid"):
+        for node in properties.findall(f"{W}{name}"):
+            properties.remove(node)
+    spacing = ET.SubElement(properties, f"{W}spacing")
+    for name, value in (("before", "0"), ("after", "0"), ("line", "20"), ("lineRule", "exact")):
+        spacing.set(f"{W}{name}", value)
+    ET.SubElement(properties, f"{W}snapToGrid", {f"{W}val": "0"})
+    run_properties = ET.SubElement(properties, f"{W}rPr")
+    for name in ("sz", "szCs"):
+        ET.SubElement(run_properties, f"{W}{name}", {f"{W}val": "2"})
+
+
 def _replace_after_colon(paragraph: ET.Element, value: str) -> None:
     nodes = list(paragraph.iter(f"{W}t"))
     texts = [node.text or "" for node in nodes]
@@ -284,6 +335,8 @@ def generate_contact_docx(
             variable_line_delta += _replace_content(document, requirement_content)
             overflow_lines = _resize_filler_paragraphs(document, variable_line_delta)
             _shrink_body_row_minimum(document, overflow_lines)
+            _format_document_number(document)
+            _compact_table_trailing_paragraph(document)
             document_xml = _serialize_preserving_root(document, original_document_xml)
             output.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
@@ -354,6 +407,8 @@ def update_contact_content(
             line_delta += _replace_content(document, requirement_content)
             overflow_lines = _resize_filler_paragraphs(document, line_delta)
             _shrink_body_row_minimum(document, overflow_lines)
+            _format_document_number(document)
+            _compact_table_trailing_paragraph(document)
             document_xml = _serialize_preserving_root(document, original_document_xml)
             output.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(
